@@ -31,7 +31,7 @@ HTTP (aiohttp HomeAssistantView)   WebSocket (websocket_api)
   Store, ohne Netzzugriff. Seit 0.2.0 die einzige Importlogik der Basis; der frühere
   Katalogabruf (`importer.py`) liegt in der Erweiterung.
 - **`export.py`** – idempotenter Katalogexport im Website-Schema.
-- **`extension.py`** – öffentlicher Erweiterungsvertrag (Contract 1): Registrierung,
+- **`extension.py`** – öffentlicher Erweiterungsvertrag (Contract 2): Registrierung,
   Feature-Status, Fassade auf den Store. Details in
   [`extension-api.md`](extension-api.md).
 - **`panel.py`** – statische Dateien und zwei `panel_custom`-Panels: Seitenleiste
@@ -56,8 +56,8 @@ Zusätzlich stehen dort `version` (Integrationsversion aus `const.VERSION`),
 `panel_module_url` (die tatsächlich registrierte, cache-gebustete Modul-URL) – damit kann
 das Panel den geladenen Build anzeigen. `GET`/`PATCH /settings` führen ebenfalls `version`.
 Beide Antworten enthalten zusätzlich `features` (Verfügbarkeit je Fähigkeit, Anbieter,
-`contract_version`); `/settings` liefert für `app_admin` außerdem `feature_details` mit
-Titel, benötigter Rolle und `provides_panel_routes`.
+`contract_version` und optional `panel_data`); `/settings` liefert für `app_admin`
+außerdem `feature_details` mit Titel, benötigter Rolle und `provides_panel_routes`.
 
 ## Konfigurationspanel
 
@@ -100,7 +100,7 @@ schreibt `users` über `hass.config_entries.async_update_entry` und ruft anschli
 und der Options-Flow bleibt als Rückfallebene funktionsfähig. Die Sicherheitsregel
 „letzter `app_admin` bleibt“ verhindert das Aussperren der Verwaltung (`409 conflict`).
 
-## Erweiterungspunkt (Contract 1)
+## Erweiterungspunkt (Contract 2)
 
 `frickeldave_store` bleibt allein funktionsfähig, lässt sich aber um eine zweite Custom
 Integration (`frickeldave_store_sync`) erweitern. Der Vertrag liegt vollständig in
@@ -122,7 +122,7 @@ CatalogStore / ImageStorage / export / batch_import   GET /me, /settings, POST /
 - **Registrierung:** `async_register_extension()` in `async_setup_entry` der Erweiterung,
   Abmeldung über `async_unregister_extension()` bzw. `entry.async_on_unload`. Die
   Registrierung ist idempotent und validiert `contract_version` gegen
-  `CONTRACT_VERSION` (aktuell `1`).
+  `CONTRACT_VERSION` (aktuell `2`).
 - **Fassade:** Produkte inkl. Bildmetadaten, Lagerstätten, Artikelnummern,
   Rechteprüfung, Snapshot, Export im Website-Schema und ein validierter Import-Batch.
   Keine internen Objekte, keine Privatattribute, keine Dateipfade.
@@ -132,8 +132,9 @@ CatalogStore / ImageStorage / export / batch_import   GET /me, /settings, POST /
   `import` mit `409 feature_unavailable`, unbekannte Namen mit `404 feature_unknown`.
 - **Gating:** `features` in `/me` und `/settings` (plus `feature_details` für
   `app_admin`) sagen dem Panel, welche Fähigkeit verfügbar ist, wer sie anbietet und
-  warum sie gegebenenfalls nicht bereit ist. Das Event
-  `frickeldave_store_features_changed` aktualisiert ein offenes Panel.
+  warum sie gegebenenfalls nicht bereit ist. Optionale `panel_data` liefern Anzeigedaten
+  wie die konfigurierten Publish-Ziele. Das Event `frickeldave_store_features_changed`
+  aktualisiert ein offenes Panel.
 - **Versionierung:** `CONTRACT_VERSION` steigt nur bei inkompatiblen Änderungen;
   additive Felder erhöhen sie nicht. Ein abweichender Vertrag endet mit
   `ExtensionError("contract_mismatch")`.

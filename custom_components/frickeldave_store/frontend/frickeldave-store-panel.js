@@ -17,7 +17,7 @@
 
 import { LitElement, html, css } from "./lit.js";
 import { authRequestUrl, shouldRefreshToken } from "./auth-retry.js";
-import { featureInfo, normalizeFeatures } from "./features.js";
+import { featureInfo, normalizeFeatures, publishTargets } from "./features.js";
 import { formatBytes } from "./format-bytes.js";
 import {
   ROTATE_DIRECTIONS,
@@ -65,7 +65,7 @@ const CAMERA_CANCELLED_TEXT = "Es wurde kein Foto aufgenommen.";
 const CAPTURE_FORMAT_TEXT =
   "Dieses Bildformat wird nicht unterstützt. Bitte ein Foto aufnehmen oder als JPEG hochladen.";
 
-// Event der Basis, sobald sich registrierte Erweiterungen ändern (Contract 1).
+// Event der Basis, sobald sich registrierte Erweiterungen ändern (Contract 2).
 const FEATURES_EVENT = "frickeldave_store_features_changed";
 // Fehler der generischen Feature-Route: deuten auf einen veralteten Stand hin.
 const FEATURE_ERROR_CODES = new Set(["feature_unavailable", "not_registered", "feature_unknown"]);
@@ -132,11 +132,6 @@ const PUBLISH_STATUS_META = Object.freeze({
   changed: { label: "Geändert", icon: "✎" },
   removed: { label: "Entfernt", icon: "−" },
   unchanged: { label: "Unverändert", icon: "＝" },
-});
-
-const PUBLISH_TARGET_LABELS = Object.freeze({
-  dev: "dev",
-  prod: "prod",
 });
 
 const currencyFormatter = new Intl.NumberFormat("de-DE", {
@@ -336,7 +331,7 @@ const normalizePublishResult = (data) => {
         .filter((entry) => entry.path)
     : [];
   return {
-    target: payload.target === "prod" ? "prod" : "dev",
+    target: typeof payload.target === "string" ? payload.target : "",
     dryRun: Boolean(payload.dry_run),
     repository: typeof payload.repository === "string" ? payload.repository : "",
     branch: typeof payload.branch === "string" ? payload.branch : "",
@@ -3612,6 +3607,7 @@ export class FrickeldaveStorePanel extends LitElement {
     const canProduct = this._can("product");
     const canPublish = this._can("app_admin");
     const publishFeature = this._featureInfo("publish");
+    const targets = publishTargets(publishFeature);
     const importFeature = this._featureInfo("import");
     const showPublish = canPublish && publishFeature.present;
     const showImport = canProduct && importFeature.present;
@@ -3683,47 +3679,34 @@ export class FrickeldaveStorePanel extends LitElement {
                         </button>
                       `
                     : ""}
-                  ${showPublish
+                  ${showPublish && targets.length > 0
                     ? html`
                         <span class="fd-bar-divider" aria-hidden="true"></span>
-                        <button
-                          type="button"
-                          class="fd-bar-icon"
-                          @click=${() => this._openPublish("dev")}
-                          ?disabled=${Boolean(this._publishDialog?.busy)}
-                          aria-disabled=${publishFeature.available ? "false" : "true"}
-                          aria-describedby=${publishFeature.available ? undefined : "fd-feature-publish-reason"}
-                          aria-label="Nach dev veröffentlichen"
-                          title=${publishFeature.available
-                            ? "Nach dev veröffentlichen"
-                            : this._featureHint(publishFeature, "Veröffentlichen")}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                            <path
-                              d="M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4h-6zM10 4H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3L10 4z"
-                            />
-                          </svg>
-                          <span class="fd-bar-badge" aria-hidden="true">dev</span>
-                        </button>
-                        <button
-                          type="button"
-                          class="fd-bar-icon"
-                          @click=${() => this._openPublish("prod")}
-                          ?disabled=${Boolean(this._publishDialog?.busy)}
-                          aria-disabled=${publishFeature.available ? "false" : "true"}
-                          aria-describedby=${publishFeature.available ? undefined : "fd-feature-publish-reason"}
-                          aria-label="Nach prod veröffentlichen"
-                          title=${publishFeature.available
-                            ? "Nach prod veröffentlichen"
-                            : this._featureHint(publishFeature, "Veröffentlichen")}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                            <path
-                              d="M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4h-6zM10 4H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3L10 4z"
-                            />
-                          </svg>
-                          <span class="fd-bar-badge" aria-hidden="true">prd</span>
-                        </button>
+                        ${targets.map(
+                          (target) => html`
+                            <button
+                              type="button"
+                              class="fd-bar-icon"
+                              @click=${() => this._openPublish(target.branch)}
+                              ?disabled=${Boolean(this._publishDialog?.busy)}
+                              aria-disabled=${publishFeature.available ? "false" : "true"}
+                              aria-describedby=${publishFeature.available
+                                ? undefined
+                                : "fd-feature-publish-reason"}
+                              aria-label=${`Nach ${target.label} veröffentlichen`}
+                              title=${publishFeature.available
+                                ? `Nach ${target.label} veröffentlichen (${target.branch})`
+                                : this._featureHint(publishFeature, "Veröffentlichen")}
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path
+                                  d="M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4h-6zM10 4H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3L10 4z"
+                                />
+                              </svg>
+                              <span class="fd-bar-badge" aria-hidden="true">${target.badge}</span>
+                            </button>
+                          `,
+                        )}
                       `
                     : ""}
                   ${showImport && !importFeature.available
@@ -5300,14 +5283,24 @@ export class FrickeldaveStorePanel extends LitElement {
   }
 
   /* --------------------------------------------------------------------- */
-  /* Veröffentlichen (dev/prod mit Dry-Run)                                 */
+  /* Veröffentlichen (konfigurierte Ziele mit Dry-Run)                     */
   /* --------------------------------------------------------------------- */
 
+  _publishTargetLabel(branch) {
+    const target = publishTargets(this._featureInfo("publish")).find(
+      (entry) => entry.branch === branch,
+    );
+    return target?.label || branch;
+  }
+
   _openPublish(target) {
-    if (!this._can("app_admin") || !PUBLISH_TARGET_LABELS[target]) {
+    const feature = this._featureInfo("publish");
+    if (
+      !this._can("app_admin") ||
+      !publishTargets(feature).some((entry) => entry.branch === target)
+    ) {
       return;
     }
-    const feature = this._featureInfo("publish");
     if (!feature.available) {
       this._showToast(this._featureHint(feature, "Veröffentlichen"));
       return;
@@ -5408,14 +5401,16 @@ export class FrickeldaveStorePanel extends LitElement {
   }
 
   _publishToastMessage(result) {
-    const target = PUBLISH_TARGET_LABELS[result.target] || result.target;
+    const target = this._publishTargetLabel(result.target);
     const commit = result.commit
       ? `Commit ${result.commit.slice(0, 7)}`
       : result.changed
         ? "Commit erstellt"
         : "keine Dateiänderungen";
     const deployment = result.deployment.triggered
-      ? "Deployment ausgelöst"
+      ? result.deployment.mode === "push"
+        ? "Deployment durch Push ausgelöst"
+        : "Deployment ausgelöst"
       : "kein Deployment ausgelöst";
     const base = `Nach ${target} veröffentlicht: ${commit}, ${deployment}.`;
     return result.warning ? `${base} ${result.warning}` : base;
@@ -5562,7 +5557,7 @@ export class FrickeldaveStorePanel extends LitElement {
     if (!dialog) {
       return "";
     }
-    const target = PUBLISH_TARGET_LABELS[dialog.target] || dialog.target;
+    const target = this._publishTargetLabel(dialog.target);
     const result = dialog.result;
     const done = dialog.phase === "done";
     const dryRun = dialog.phase === "dry-run";
@@ -5732,10 +5727,14 @@ export class FrickeldaveStorePanel extends LitElement {
                   <p>
                     ${done
                       ? result.deployment.triggered
-                        ? "Deployment wurde ausgelöst."
+                        ? result.deployment.mode === "push"
+                          ? "Deployment durch den Push ausgelöst."
+                          : "Deployment wurde ausgelöst."
                         : "Kein Deployment wurde ausgelöst."
                       : result.deployment.wouldTrigger
-                        ? `Ein Deployment würde ausgelöst (${result.deployment.workflow || "Workflow"} über ${result.deployment.mode || "push"}).`
+                        ? result.deployment.mode === "push"
+                          ? `Ein Deployment würde durch den Push auf ${deploymentBranch || result.branch} ausgelöst.`
+                          : `Ein Deployment würde ausgelöst (${result.deployment.mode || "push"}).`
                         : "Es würde kein Deployment ausgelöst, weil sich nichts ändert."}
                   </p>
                 </div>

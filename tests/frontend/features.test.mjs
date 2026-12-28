@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   featureInfo,
   normalizeFeatures,
+  publishTargets,
 } from "../../custom_components/frickeldave_store/frontend/features.js";
 
 const NOT_INSTALLED = "Die Synchronisation ist nicht installiert.";
@@ -92,4 +93,55 @@ test("provider is trimmed and malformed entries are ignored", () => {
   });
   assert.equal(featureInfo(features, "import").present, false);
   assert.equal(featureInfo(features, "unknown").present, false);
+});
+
+test("panel data is preserved and publish targets are normalized", () => {
+  const features = normalizeFeatures({
+    publish: {
+      available: true,
+      reason: "",
+      provider: "frickeldave_store_syncfd",
+      contract_version: 2,
+      panel_data: {
+        targets: [
+          { branch: " main ", label: " Produktion ", badge: " PRD " },
+          { branch: "preview", label: "Preview" },
+        ],
+      },
+    },
+  });
+
+  const info = featureInfo(features, "publish");
+  assert.deepEqual(info.panelData, {
+    targets: [
+      { branch: " main ", label: " Produktion ", badge: " PRD " },
+      { branch: "preview", label: "Preview" },
+    ],
+  });
+  assert.deepEqual(publishTargets(info), [
+    { branch: "main", label: "Produktion", badge: "PRD" },
+    { branch: "preview", label: "Preview", badge: "Pre" },
+  ]);
+});
+
+test("publishTargets ignores malformed entries and duplicate branches", () => {
+  const targets = publishTargets({
+    panelData: {
+      targets: [
+        null,
+        [],
+        { branch: "", label: "Ohne Branch" },
+        { branch: "staging", label: "Erstes Ziel" },
+        { branch: "staging", label: "Doppeltes Ziel" },
+        { branch: "main", label: "x".repeat(50), badge: "abcdef" },
+      ],
+    },
+  });
+
+  assert.deepEqual(targets, [
+    { branch: "staging", label: "Erstes Ziel", badge: "Ers" },
+    { branch: "main", label: "x".repeat(40), badge: "abc" },
+  ]);
+  assert.deepEqual(publishTargets({}), []);
+  assert.deepEqual(publishTargets({ panelData: { targets: "main" } }), []);
 });

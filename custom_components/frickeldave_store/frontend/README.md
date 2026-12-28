@@ -5,9 +5,10 @@ Das Verzeichnis enthält die ausgelieferten Dateien des Panels:
 - `frickeldave-store-panel.js` – das Panel-Modul (`frickeldave-store-panel`,
   Lit-Element, Shadow DOM). Es wird über `panel_custom` mit `embed_iframe=False`
   geladen.
-- `features.js` – reine Feature-Normalisierung aus `GET /me` (Contract 1), ohne
-  Lit- oder DOM-Abhängigkeiten. Wird vom Panel relativ importiert und in
-  `tests/frontend/features.test.mjs` direkt mit `node --test` geprüft.
+- `features.js` – reine Feature-Normalisierung aus `GET /me` (Contract 2), ohne
+  Lit- oder DOM-Abhängigkeiten. `publishTargets()` validiert die optionalen
+  `panelData.targets` für die dynamisch erzeugten Publish-Buttons. Wird vom Panel relativ
+  importiert und in `tests/frontend/features.test.mjs` direkt mit `node --test` geprüft.
 - `auth-retry.js` – reine Entscheidung, ob ein 401 genau eine Erneuerung des
   HA-Access-Tokens auslöst (403 nie) und wie die Anfrage-URL aussieht:
   relativer Pfad für `hass.fetchWithAuth` (die Instanz-URL stellt HA selbst

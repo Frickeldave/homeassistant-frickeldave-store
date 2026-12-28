@@ -8,6 +8,11 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Added
 
+- **Dynamische Publish-Ziele über Contract 2.** `FeatureSpec` und `FeatureStatus`
+  übertragen optionale `panel_data` an `/me`, `/settings` und das Panel. Syncfd meldet
+  die unter Geräte & Dienste konfigurierten `branch:anzeigename`-Ziele; die Basis rendert
+  genau einen Button je Ziel statt fest verdrahteter `dev`/`prod`-Aktionen. Dialog, Toast
+  und Ergebnis verwenden beliebige Branch-Namen und denselben Anzeigenamen.
 - **Bilder im Panel drehen (#322).** Jedes Produktbild lässt sich um 90° nach
   links (gegen den Uhrzeigersinn) oder rechts (im Uhrzeigersinn) drehen –
   `POST /api/frickeldave_store/products/{article_number}/images/{name}/rotate`
@@ -44,6 +49,9 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Changed
 
+- **Erweiterungsvertrag von 1 auf 2 angehoben (Basis 0.3.0).** Basis und Syncfd müssen
+  gemeinsam aktualisiert werden; ältere Vertragspartner werden bewusst abgelehnt, statt
+  weiterhin feste dev/prod-Buttons anzuzeigen.
 - **Bildgröße wird mit „Einstellungen speichern“ gesichert (#289).** Der separate
   Button „Bildgröße speichern“ entfällt. Speicherort und Maximalgröße für Bilder
   teilen sich ein Formular, ein „Einstellungen speichern“ und ein „Änderung
