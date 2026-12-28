@@ -1,4 +1,4 @@
-"""Tests des öffentlichen Erweiterungsvertrags (Contract 1, Issue #289)."""
+"""Tests des öffentlichen Erweiterungsvertrags (Contract 2, Issue #289)."""
 
 from __future__ import annotations
 
@@ -296,6 +296,37 @@ async def test_me_and_settings_features_with_extension(tmp_path: Path) -> None:
     assert details[FEATURE_IMPORT]["available"] is False
     assert details[FEATURE_IMPORT]["provider"] == ""
     assert details[FEATURE_IMPORT]["reason"] == FEATURE_NOT_INSTALLED_REASON
+
+
+async def test_panel_data_is_exposed_only_when_non_empty(tmp_path: Path) -> None:
+    hass, _ = await _setup(tmp_path)
+    panel_data = {
+        "targets": [
+            {"branch": "main", "label": "Produktion", "badge": "Pro"},
+            {"branch": "preview", "label": "Preview", "badge": "Pre"},
+        ]
+    }
+    await async_register_extension(
+        hass,
+        _registration(
+            features={
+                FEATURE_PUBLISH: _spec(FEATURE_PUBLISH, panel_data=panel_data),
+                FEATURE_IMPORT: _spec(FEATURE_IMPORT),
+            }
+        ),
+    )
+
+    status = await async_get_feature_status(hass)
+    assert status[FEATURE_PUBLISH].as_dict()["panel_data"] == panel_data
+    assert "panel_data" not in status[FEATURE_IMPORT].as_dict()
+
+    me = _payload(await MeView().get(FakeRequest(hass, "user-1")))
+    assert me["features"][FEATURE_PUBLISH]["panel_data"] == panel_data
+    assert "panel_data" not in me["features"][FEATURE_IMPORT]
+
+    settings = _payload(await SettingsView().get(FakeRequest(hass, "admin")))
+    assert settings["feature_details"][FEATURE_PUBLISH]["panel_data"] == panel_data
+    assert "panel_data" not in settings["feature_details"][FEATURE_IMPORT]
 
 
 # ------------------------------------------------------------ Feature-Route

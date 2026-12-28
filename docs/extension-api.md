@@ -1,4 +1,4 @@
-# Erweiterungs-API (Contract 1)
+# Erweiterungs-API (Contract 2)
 
 `custom_components.frickeldave_store.extension` ist der öffentliche Erweiterungspunkt
 der Basisintegration. Eine zweite Custom Integration – im Referenzfall
@@ -40,7 +40,7 @@ Regeln für eine Erweiterung:
 
 ## Versionierung
 
-`CONTRACT_VERSION` ist eine Ganzzahl (aktuell `1`) und wird bei jeder inkompatiblen
+`CONTRACT_VERSION` ist eine Ganzzahl (aktuell `2`) und wird bei jeder inkompatiblen
 Änderung erhöht. Additive, optionale Felder erhöhen sie nicht.
 
 | Fall | Verhalten |
@@ -48,8 +48,11 @@ Regeln für eine Erweiterung:
 | `registration.contract_version == CONTRACT_VERSION` | Registrierung erfolgreich |
 | abweichende Vertragsversion | `ExtensionError` mit Code `contract_mismatch` (deutsche Meldung) |
 
-Die Erweiterung deklariert ihrerseits `MIN_CONTRACT_VERSION = 1` und verweigert den
-Start, wenn die installierte Basis älter ist. Offiziell getestet werden der aktuelle
+Die Erweiterung deklariert ihrerseits `MIN_CONTRACT_VERSION = 2` und verweigert den
+Start, wenn die installierte Basis älter ist. Contract 2 führt optionale `panel_data`
+für erweiterungseigene Panel-Anzeigedaten ein; Contract 1 hatte keine dynamische
+Übertragung von Publish-Zielen. Der Contract-Bump ist trotz der additiven Feldform
+erforderlich, damit ältere Panels nicht still ihre festen dev/prod-Buttons weiterverwenden. Offiziell getestet werden der aktuelle
 und der vorherige Vertrag (N und N-1). Ein öffentlicher Name wird erst nach einem
 Contract-Bump und einer Deprecation über mindestens ein Minor-Release entfernt.
 
@@ -100,8 +103,8 @@ async def _async_publish(request: FeatureRequest) -> FeatureResponse:
     export = await request.facade.async_build_export()
     if export.empty_catalog and not request.payload.get("allow_empty"):
         return FeatureResponse({"warning": "Der Katalog ist leer.", "products": 0, "images": 0})
-    # … Erweiterungslogik (GitHub-Commit, Workflow-Dispatch) …
-    return FeatureResponse({"target": request.payload.get("target", "dev")})
+    # … Erweiterungslogik (GitHub-Commit auf dem gewählten Branch) …
+    return FeatureResponse({"target": request.payload.get("target", "main")})
 
 
 async def _async_import(request: FeatureRequest) -> FeatureResponse:
@@ -124,6 +127,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 title="Veröffentlichen",
                 required_role=ROLE_APP_ADMIN,
                 provides_panel_routes=True,
+                panel_data={"targets": [{"branch": "main", "label": "Produktion", "badge": "Pro"}]},
                 ready=True,
                 handler=_async_publish,
             ),
@@ -154,8 +158,8 @@ facade = await async_get_facade(hass, user_id="")  # None, wenn die Basis nicht 
 
 | Typ | Zweck |
 | --- | --- |
-| `FeatureSpec` | Fähigkeit: `name`, `title`, `required_role`, `provides_panel_routes`, `ready`, `reason`, `handler` |
-| `FeatureStatus` | Zustand für `/me` und `/settings`: `available`, `reason`, `provider`, `contract_version` |
+| `FeatureSpec` | Fähigkeit: `name`, `title`, `required_role`, `provides_panel_routes`, `ready`, `reason`, `panel_data`, `handler` |
+| `FeatureStatus` | Zustand für `/me` und `/settings`: `available`, `reason`, `provider`, `contract_version`, `panel_data` |
 | `ExtensionRegistration` | Registrierung: `name`, `version`, `contract_version`, `features`, `panel_actions` |
 | `FeatureRequest` | Handler-Eingabe: `feature`, `payload`, `user_id`, `user_name`, `facade` |
 | `FeatureResponse` | Handler-Ausgabe: `payload`, `status` (Standard 200) |
@@ -219,7 +223,7 @@ Payloads der reservierten Features:
 
 | Feature | Rolle | Request | Response |
 | --- | --- | --- | --- |
-| `publish` | `app_admin` | `target` (`dev`/`prod`), `dry_run`, `message`, `allow_empty`, `confirm_removals` | `counts`, `products`, `images`, `files`, `deployment`, `summary`, `warning`, `target`, `dry_run`, `removal_guard` |
+| `publish` | `app_admin` | `target` (konfigurierter Branch), `dry_run`, `message`, `allow_empty`, `confirm_removals` | `counts`, `products`, `images`, `files`, `deployment`, `summary`, `warning`, `target`, `dry_run`, `removal_guard` |
 | `import` | `product`; eigene `source_url`/`image_base_url` nur `app_admin` | `source_url`?, `image_base_url`?, `import_images`, `dry_run`, `overwrite` | `created`, `overwritten`, `skipped`, `failed`, `images_imported`, `products_total`, `errors`, `dry_run`, `would_create`, `would_overwrite`, `unchanged`, `summary` |
 
 ## Feature-Status in der API
@@ -236,13 +240,13 @@ Ohne registrierte Erweiterung:
       "available": false,
       "reason": "Die Synchronisation ist nicht installiert. Installiere Frickeldave Store Sync über HACS.",
       "provider": "",
-      "contract_version": 1
+      "contract_version": 2
     },
     "import": {
       "available": false,
       "reason": "Die Synchronisation ist nicht installiert. Installiere Frickeldave Store Sync über HACS.",
       "provider": "",
-      "contract_version": 1
+      "contract_version": 2
     }
   }
 }
@@ -255,6 +259,13 @@ Registrierung (`provider` = HA-Domain der Erweiterung, z. B.
 `available`, `reason`, `provider` und `contract_version` – die Grundlage für das
 Feature-Gating im Panel.
 
+Enthält eine `FeatureSpec` nicht leere `panel_data`, erscheinen sie zusätzlich in
+`features.<name>.panel_data` und `feature_details.<name>.panel_data`. Für `publish`
+überträgt Syncfd dort beispielsweise `{"targets": [{"branch": "main", "label":
+"Produktion", "badge": "Pro"}]}`. Leere `panel_data` werden ausgelassen; Antworten ohne
+diese optionalen Daten behalten ihre bisherige Form. Die Daten sind öffentlich und
+dürfen keine Tokens oder anderen Geheimnisse enthalten.
+
 Bestehende Felder von `/me` und `/settings` bleiben unverändert; die Ergänzung ist additiv.
 
 ## Event
@@ -264,7 +275,7 @@ Bestehende Felder von `/me` und `/settings` bleiben unverändert; die Ergänzung
 ```json
 {
   "changed": "frickeldave_store_sync",
-  "features": { "publish": { "available": true, "reason": "", "provider": "frickeldave_store_sync", "contract_version": 1 } }
+  "features": { "publish": { "available": true, "reason": "", "provider": "frickeldave_store_sync", "contract_version": 2 } }
 }
 ```
 
@@ -293,12 +304,12 @@ Registrierungsreihenfolge.
 `import` werden ausschließlich von einer registrierten Erweiterung bedient.
 
 Der generische Batch-Schreibpfad der Fassade (`async_apply_import_batch`) bleibt Teil
-von Contract 1; er liegt jetzt im privaten Modul `batch_import.py`. Namen, Signaturen
-und Verhalten sind unverändert.
+von Contract 2; er liegt jetzt im privaten Modul `batch_import.py`. Namen, Signaturen
+und Verhalten sind seit Contract 1 unverändert.
 
 Bekannte Einschränkung: `extension.feature_status()`/`async_get_feature_status()` führen
 die reservierten Namen weiterhin als eingebaute Fähigkeiten mit `provider:
-frickeldave_store` (Contract 1, unverändert). Die HTTP-Antworten von `/me` und
+frickeldave_store` (Contract 2). Die HTTP-Antworten von `/me` und
 `/settings` korrigieren das auf `available: false`. Direkte Aufrufer der Funktion
 innerhalb der Basis sollten die HTTP-Schicht nutzen; die Auflösung folgt mit dem
 nächsten Contract-Bump.

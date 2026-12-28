@@ -6,7 +6,7 @@ Home-Assistant-Custom-Integration für die Verwaltung des Frickeldave-Handmade-K
 Produkte, Bilder, Tags, Bestände, Berechtigungen und KI-Beschreibungsvorschläge – alles
 in einem deutschen Panel in Home Assistant. Der Katalogexport versorgt die Website.
 
-Veröffentlichen nach `dev`/`prod` und der Katalogimport liegen seit **0.2.0** in der
+Veröffentlichen auf konfigurierte Branches und der Katalogimport liegen seit **0.2.0** in der
 zweiten Custom Integration
 [`Frickeldave/homeassistant-frickeldave-store-syncfd`](https://github.com/Frickeldave/homeassistant-frickeldave-store-syncfd).
 Diese Basis ist ohne sie vollständig nutzbar (Produkte, Bilder, Lagerstätten, Export,
@@ -39,8 +39,8 @@ zusätzlichen Anwendungscontainer. Es gibt keine `hassio`- oder Supervisor-Aufru
 `Frickeldave/homeassistant-frickeldave-store-syncfd` als zweites benutzerdefiniertes
 Repository (ebenfalls Kategorie **Integration**). HACS löst keine Abhängigkeiten
 zwischen Custom-Integrationen auf; die Erweiterung verweigert den Start, wenn die Basis
-fehlt oder älter als Contract 1 ist. Erst nach der Registrierung erscheinen im Panel die
-Schaltflächen „Nach dev/prod veröffentlichen“ und „Katalog importieren“.
+fehlt oder älter als Contract 2 ist. Erst nach der Registrierung erscheinen im Panel die
+Veröffentlichungs-Buttons für die konfigurierten Ziele und „Katalog importieren“.
 
 Manuelle Installation ohne HACS: Ordner `custom_components/frickeldave_store/` nach
 `config/custom_components/` kopieren und Home Assistant neu starten.
@@ -74,7 +74,7 @@ Die stabile HA-Benutzer-ID findet man in Home Assistant unter **Einstellungen �
 | `export_path` | Exportverzeichnis relativ zu `config/` (Standard `frickeldave_store/export`) |
 | `stock_locations` | Lagerstätten, eine pro Zeile (Standard: `Lager` und `Verkaufsschrank`); Zeile 1 → `stock`, Zeile 2 → `salesCabinet` im Website-Export |
 
-Repository, Branches, Workflow und GitHub-Token sind **keine** Optionen dieser Integration
+Repository, Publish-Ziele und GitHub-Token sind **keine** Optionen dieser Integration
 mehr; sie werden im Options-Flow der Erweiterung gepflegt (siehe
 [docs/migration-0.2.md](docs/migration-0.2.md)).
 
@@ -220,6 +220,13 @@ Beide Fähigkeiten sind seit **0.2.0** ausgelagert:
 | `publish` | `POST /api/frickeldave_store/features/publish` | `frickeldave_store_syncfd` |
 | `import` | `POST /api/frickeldave_store/features/import` | `frickeldave_store_syncfd` |
 
+Die Publish-Ziele konfiguriert ausschließlich die Erweiterung unter **Einstellungen →
+Geräte & Dienste → Frickeldave Store Sync**, zeilenweise im Format
+`branch:anzeigename`, zum Beispiel `main:Produktion`. Die Basis erhält diese Ziele über
+`features.publish.panel_data.targets` und rendert genau einen Button je Eintrag. Der
+Commit und der Vergleich verwenden denselben Branch; der Push löst die im
+Website-Repository konfigurierten Actions aus. Home Assistant kennt keine Workflow-Namen.
+
 Die Basis validiert nichts mehr selbst: Sie authentifiziert, prüft die Rolle und leitet
 den Aufruf an den Handler der Erweiterung weiter. Payload, Antwortformat und die
 fachlichen Regeln (Dry-Run, `allow_empty`, `confirm_removals`, `overwrite`, die
@@ -235,13 +242,13 @@ Ohne installierte Erweiterung melden `GET /me` und `GET /settings`:
       "available": false,
       "reason": "Die Synchronisation ist nicht installiert. Installiere Frickeldave Store Sync über HACS.",
       "provider": "",
-      "contract_version": 1
+      "contract_version": 2
     },
     "import": {
       "available": false,
       "reason": "Die Synchronisation ist nicht installiert. Installiere Frickeldave Store Sync über HACS.",
       "provider": "",
-      "contract_version": 1
+      "contract_version": 2
     }
   }
 }
@@ -253,9 +260,11 @@ Ohne installierte Erweiterung melden `GET /me` und `GET /settings`:
 und `provider: frickeldave_store_syncfd` aus der Registrierung. Das Panel gated die
 Schaltflächen über `features.*.available`: fehlt die Fähigkeit ganz, erscheint kein Icon;
 ist sie vorhanden, aber nicht verfügbar, bleibt das Icon ausgegraut (`aria-disabled`) und
-nennt die Begründung beim Fokus beziehungsweise Klick.
+nennt die Begründung beim Fokus beziehungsweise Klick. Die Anzahl und Beschriftung der
+Publish-Buttons stammen aus `features.publish.panel_data.targets`, nicht aus fest
+verdrahteten Branch-Namen.
 
-Der öffentliche Erweiterungsvertrag (Contract 1) steht in
+Der öffentliche Erweiterungsvertrag (Contract 2) steht in
 [docs/extension-api.md](docs/extension-api.md); der Umstieg von 0.1.x ist in
 [docs/migration-0.2.md](docs/migration-0.2.md) beschrieben.
 
@@ -316,11 +325,12 @@ Fehlerformat: `{"error": {"code": "...", "message": "..."}}`.
 | POST | `/features/{feature}` (Fähigkeit einer Erweiterung; `publish`/`import` nur mit Erweiterung) |
 
 `GET /me` und `GET /settings` liefern zusätzlich `features` (Verfügbarkeit je Fähigkeit
-mit `available`, `reason`, `provider`, `contract_version`); `/settings` enthält für
+mit `available`, `reason`, `provider`, `contract_version` und optional `panel_data`);
+`/settings` enthält für
 `app_admin` außerdem `feature_details` mit Titel, benötigter Rolle und
 `provides_panel_routes`. Die Erweiterung `frickeldave_store_syncfd` bedient
 `POST /features/publish` und `/features/import`. Der öffentliche Erweiterungsvertrag
-(Contract 1) ist in [`docs/extension-api.md`](docs/extension-api.md) beschrieben.
+(Contract 2) ist in [`docs/extension-api.md`](docs/extension-api.md) beschrieben.
 
 Filter für `GET /products`: `search`, `category` (Komma = ODER), `tags` (Komma = ODER),
 `customizable`, `in_stock`/`in_cabinet` (erste/zweite Lagerstätte), `location` +
@@ -500,7 +510,7 @@ Nicht enthalten und bewusst auf später verschoben:
 
 - PayPal-Synchronisation (Artikel und Kunden)
 - vollständige Kundenverwaltung (CRUD, Rechnungs-/Lieferadresse)
-- Website-Publish-Workflow oder PR-Automation in dieser Basis (liegt in der Erweiterung)
+- Website-Deployment oder PR-Automation (liegt im Website-Repository)
 - Aufnahme in den offiziellen HACS-Katalog
 - Finanzfunktionen (Einkaufskosten, Margen, Steuerrücklagen)
 

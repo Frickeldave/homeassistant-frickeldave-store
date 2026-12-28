@@ -20,7 +20,7 @@ import { formatBytes } from "./format-bytes.js";
 const API_ROOT = "/api/frickeldave_store";
 const REQUEST_TIMEOUT_MS = 30000;
 const TOAST_TIMEOUT_MS = 6000;
-// Event der Basis, sobald sich registrierte Erweiterungen ändern (Contract 1).
+// Event der Basis, sobald sich registrierte Erweiterungen ändern (Contract 2).
 const FEATURES_EVENT = "frickeldave_store_features_changed";
 
 // Grenzen der einstellbaren Bildgröße; der Server prüft denselben Bereich.

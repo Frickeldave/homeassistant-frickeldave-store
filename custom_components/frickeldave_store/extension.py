@@ -15,8 +15,8 @@ Feature-Handler, die die Basis unter ``POST /api/frickeldave_store/features/{fea
 authentifiziert und routet. Die Basis importiert die Erweiterung nie und kennt ihren
 Domainnamen nicht.
 
-Vertrag 1 ist additiv: Die eingebauten Fähigkeiten ``publish`` und ``import``
-bleiben in der Basis funktionsfähig, solange keine Erweiterung sie übernimmt.
+Vertrag 2 überträgt optionale ``panel_data`` je Fähigkeit an das Panel.
+Die eingebauten Fähigkeiten ``publish`` und ``import`` haben keine solchen Daten.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from .permissions import ALL_ROLES
 _LOGGER = logging.getLogger(__name__)
 
 #: Version des öffentlichen Vertrags. Erhöht sich bei jeder inkompatiblen Änderung.
-CONTRACT_VERSION: Final = 1
+CONTRACT_VERSION: Final = 2
 
 #: Domain der Basisintegration.
 BASE_DOMAIN: Final = DOMAIN
@@ -124,6 +124,7 @@ class FeatureSpec:
     Token). ``reason`` ist dann die deutsche Begründung für das Panel.
     ``provides_panel_routes`` markiert Fähigkeiten, die eigene Routen oder Dialoge
     im Panel mitbringen; das Panel blendet sie nur ein, wenn sie verfügbar sind.
+    ``panel_data`` enthält optionale, öffentliche Anzeigedaten ohne Geheimnisse.
     """
 
     name: str
@@ -132,6 +133,7 @@ class FeatureSpec:
     provides_panel_routes: bool = False
     ready: bool = True
     reason: str = ""
+    panel_data: Mapping[str, Any] = field(default_factory=dict)
     handler: FeatureHandler | None = None
 
 
@@ -159,14 +161,18 @@ class FeatureStatus:
     reason: str = ""
     provider: str = ""
     contract_version: int = CONTRACT_VERSION
+    panel_data: Mapping[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "available": self.available,
             "reason": self.reason,
             "provider": self.provider,
             "contract_version": self.contract_version,
         }
+        if self.panel_data:
+            payload["panel_data"] = dict(self.panel_data)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -582,6 +588,8 @@ def feature_details(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
                 "provider": registration.name,
                 "contract_version": registration.contract_version,
             }
+            if spec.panel_data:
+                details[name]["panel_data"] = dict(spec.panel_data)
     return details
 
 
@@ -613,6 +621,7 @@ def feature_status(hass: HomeAssistant) -> dict[str, FeatureStatus]:
                 reason=reason,
                 provider=registration.name,
                 contract_version=registration.contract_version,
+                panel_data=spec.panel_data,
             )
     return status
 
