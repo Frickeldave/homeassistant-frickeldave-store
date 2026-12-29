@@ -36,6 +36,7 @@ jobs:
           node --check custom_components/frickeldave_store/frontend/frickeldave-store-panel.js
           node --check custom_components/frickeldave_store/frontend/frickeldave-store-config-panel.js
           node --check custom_components/frickeldave_store/frontend/publish-filters.js
+          node --check custom_components/frickeldave_store/frontend/publish-progress.js
           node --check custom_components/frickeldave_store/frontend/format-bytes.js
           node --check custom_components/frickeldave_store/frontend/image-rotate.js
       - name: "Syntax: Lit-Bundle"
@@ -44,6 +45,8 @@ jobs:
         run: node --test tests/frontend/features.test.mjs
       - name: "Tests: Publish-Filter"
         run: node --test tests/frontend/publish-filters.test.mjs
+      - name: "Tests: Publish-Fortschritt"
+        run: node --test tests/frontend/publish-progress.test.mjs
       - name: "Tests: Größenformat"
         run: node --test tests/frontend/format-bytes.test.mjs
       - name: "Tests: Bildrotation"

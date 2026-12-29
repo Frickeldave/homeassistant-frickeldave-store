@@ -74,6 +74,26 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Fixed
 
+- **Publish mit vielen Bildern läuft nicht mehr in das 180-s-Timeout.** Der
+  echte Publish lud zuletzt 206 Bilder plus Katalog und scheiterte am
+  bisherigen Client-Limit. Das Panel nutzt für
+  `POST /api/frickeldave_store/features/publish` jetzt ein eigenes Limit von
+  600000 ms (10 Minuten); Dry-Run und Katalogimport bleiben bei 180000 ms.
+  Vor dem echten Klick zeigt der Dry-Run die voraussichtliche Upload-Anzahl
+  (neu + geändert aus den Datei-Zählungen, nicht aus Produkt-/Bildzahlen) und
+  den Hinweis, dass viele Bilder mehrere Minuten dauern können. Während des
+  Laufs zeigen Spinner, vergangene Zeit (mm:ss, ab einer Stunde hh:mm:ss) und
+  Upload-Anzahl ehrlichen Fortschritt ohne erfundene Prozentanzeige; der
+  Primary-Button zeigt die Laufzeit mit, und der Timer wird auf Erfolg,
+  Fehler, Schließen, Reset und `disconnectedCallback` sauber gestoppt (keine
+  späten State-Updates, keine sekündlichen Screenreader-Ansagen). Bei einem
+  clientseitigen Timeout warnt das Panel statt „Bitte erneut versuchen“
+  davor, blind erneut zu klicken: Der Server kann noch arbeiten, ein Commit
+  kann bereits erfolgt sein — vor einem erneuten Versuch sind HA-Protokoll
+  und GitHub main zu prüfen. Die serverseitige `publish_timeout`-Meldung
+  (HTTP 504) wird unverändert angezeigt. Zusammen mit Syncfd 0.2.1
+  installieren (dort: maximal 4 parallele Blob-Uploads, serverseitiger
+  Gesamt-Timeout 540 s).
 - **Ehrlicher Kamera-Hinweis über http (#321).** Ist das Panel über eine
   lokale `http`-Adresse erreichbar (z. B. interne URL `http://ha.home.net`), ist
   die Seite kein sicherer Kontext; der Browser stellt `navigator.mediaDevices`
