@@ -6,8 +6,9 @@ Assistant keine Import-Map ausliefert. Lit muss deshalb als vendored Bundle
 neben dem Panel liegen.
 
 Zusätzlich sichern strukturelle Prüfungen die statischen Verträge des
-Kamera-Capture-Controls im Bilder-Tab (Issue #321), ohne dafür einen
-Browser-Harness einzuführen.
+Kamera-Capture-Controls im Bilder-Tab (Issue #321) und des Fortschritts-Feedbacks
+beim Veröffentlichen (Publish-Fix: lange Uploads, ehrliche Timeout-Meldungen),
+ohne dafür einen Browser-Harness einzuführen.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ FRONTEND_DIR = (
 )
 PANEL_PATH = FRONTEND_DIR / "frickeldave-store-panel.js"
 LIT_PATH = FRONTEND_DIR / "lit.js"
+PUBLISH_PROGRESS_PATH = FRONTEND_DIR / "publish-progress.js"
 
 _FROM_RE = re.compile(
     r"""^\s*(?:import|export)\b[^;\n]*?\bfrom\s*(?P<quote>["'])(?P<specifier>[^"']+)(?P=quote)""",
@@ -360,4 +362,139 @@ def test_camera_overlay_previews_and_uploads_jpeg_through_the_existing_path() ->
     assert "new File(" in captured
     assert "_onImagesSelected" in captured, (
         "Das Foto muss durch den bestehenden Uploadweg (Limit, Busy-Lock, POST) laufen."
+    )
+
+
+# ------------------------------------------- Publish-Fortschritt (Publish-Fix)
+
+
+def test_publish_uses_own_timeout_and_keeps_import_timeout() -> None:
+    source = PANEL_PATH.read_text(encoding="utf-8")
+
+    assert "const PUBLISH_TIMEOUT_MS = 600000;" in source, (
+        "Der echte Publish braucht ein eigenes Client-Limit über dem serverseitigen "
+        "Timeout (540 s), damit die ehrliche publish_timeout-Meldung ankommt."
+    )
+    assert "const IMPORT_TIMEOUT_MS = 180000;" in source, (
+        "Der Katalogimport behält sein bisheriges Limit."
+    )
+    request = _method_body(source, "_requestPublish")
+    assert "timeoutMs: dryRun ? IMPORT_TIMEOUT_MS : PUBLISH_TIMEOUT_MS" in request, (
+        "Nur der echte Publish bekommt das lange Limit; der Dry-Run bleibt beim "
+        "bisherigen Verhalten."
+    )
+
+
+def test_publish_progress_module_exists_and_is_imported() -> None:
+    assert PUBLISH_PROGRESS_PATH.is_file(), "frontend/publish-progress.js fehlt."
+    source = PANEL_PATH.read_text(encoding="utf-8")
+
+    assert 'from "./publish-progress.js"' in source
+    for name in (
+        "publishUploadCount",
+        "publishDryRunUploadHint",
+        "publishBusyStatusText",
+        "publishElapsedText",
+        "publishBusyButtonLabel",
+        "publishTimeoutText",
+        "PUBLISH_BUSY_HINT_TEXT",
+    ):
+        assert name in source, f"{name} wird im Panel nicht verwendet."
+
+
+def test_dry_run_announces_expected_upload_count_from_file_counts() -> None:
+    render = _method_body(PANEL_PATH.read_text(encoding="utf-8"), "_renderPublishDialog")
+
+    assert "publishDryRunUploadHint(publishUploadCount(result.counts))" in render, (
+        "Vor dem echten Klick muss die voraussichtliche Upload-Anzahl aus "
+        "result.counts (added + changed) sichtbar sein."
+    )
+    # Produkt-/Bildzahlen dürfen nicht addiert werden (Doppelzählung).
+    assert "publishUploadCount(result.products" not in render
+    assert "publishUploadCount(result.images" not in render
+
+
+def test_busy_feedback_shows_spinner_elapsed_time_and_hint_without_percent() -> None:
+    render = _method_body(PANEL_PATH.read_text(encoding="utf-8"), "_renderPublishDialog")
+
+    start = render.index('class="fd-state fd-state--inline fd-publish-progress"')
+    block = render[start : render.index(': ""}', start)]
+
+    assert 'class="fd-spinner" aria-hidden="true"' in block, (
+        "Während des echten Publishs braucht es einen indeterminierten Spinner."
+    )
+    assert "publishBusyStatusText(dialog.uploadCount)" in block
+    assert "publishElapsedText(dialog.elapsedMs)" in block
+    assert "PUBLISH_BUSY_HINT_TEXT" in block, (
+        "Der Hinweis „Bitte Fenster geöffnet lassen und nicht erneut klicken“ fehlt."
+    )
+    # Der sichtbare Timer darf aria-hidden sein, damit es keine sekündlichen
+    # Screenreader-Ansagen gibt.
+    timer_line = re.search(r"<p[^>]*aria-hidden=\"true\"[^>]*>\s*\$\{publishElapsedText", block)
+    assert timer_line, "Die vergangene Zeit muss aria-hidden gerendert werden."
+    # Ehrlichkeit: keine erfundene Prozentanzeige, die Zahl ist die vergangene Zeit.
+    assert "%" not in block and "Prozent" not in block
+    assert 'role="status"' not in block, (
+        "Der Fortschrittsblock darf keine Live-Region sein: die Ansage läuft über "
+        "den vorhandenen sr-only-Statustext."
+    )
+
+
+def test_primary_button_shows_runtime_while_busy() -> None:
+    render = _method_body(PANEL_PATH.read_text(encoding="utf-8"), "_renderPublishDialog")
+
+    assert render.count("publishBusyButtonLabel(dialog.elapsedMs)") >= 2, (
+        "Beide Publish-Buttons (primary und danger) sollen im Busy-Zustand die "
+        "Laufzeit mitanzeigen."
+    )
+
+
+def test_publish_timer_stops_on_every_exit_path() -> None:
+    source = PANEL_PATH.read_text(encoding="utf-8")
+
+    start = _method_body(source, "_startPublishTimer")
+    assert "setInterval" in start
+    assert "this.isConnected" in start and "dialog.uploading" in start, (
+        "Der Timer muss sich selbst stoppen, wenn das Panel getrennt oder der "
+        "Dialog geschlossen/zurückgesetzt wurde (keine späten State-Updates)."
+    )
+    stop = _method_body(source, "_stopPublishTimer")
+    assert "clearInterval" in stop
+
+    assert "_stopPublishTimer" in _method_body(source, "disconnectedCallback")
+    assert "_stopPublishTimer" in _method_body(source, "_resetForUser")
+    assert "_stopPublishTimer" in _method_body(source, "_closePublish")
+
+    request = _method_body(source, "_requestPublish")
+    assert "_startPublishTimer" in request
+    assert request.count("_stopPublishTimer") >= 2, (
+        "Erfolg und Fehler des echten Publishs müssen den Timer stoppen."
+    )
+
+
+def test_publish_close_protection_during_busy_is_kept() -> None:
+    close = _method_body(PANEL_PATH.read_text(encoding="utf-8"), "_closePublish")
+
+    assert re.search(r"if\s*\(\s*this\._publishDialog\?\.busy\s*\)", close), (
+        "Der Dialog darf während des Busy-Zustands nicht schließbar sein."
+    )
+
+
+def test_client_timeout_during_real_publish_has_honest_text() -> None:
+    source = PANEL_PATH.read_text(encoding="utf-8")
+    request = _method_body(source, "_requestPublish")
+
+    assert 'code === "timeout"' in request and "publishTimeoutText()" in request, (
+        "Ein clientseitiger Timeout während des echten Publishs darf nicht die "
+        "generische Meldung „Bitte erneut versuchen“ zeigen."
+    )
+    assert "clientTimeout" in request
+
+    error_text = _method_body(source, "_publishErrorText")
+    assert '"publish_timeout"' in error_text, (
+        "Der Backend-Fehler publish_timeout braucht einen eigenen Zweig."
+    )
+    assert "error.message || publishTimeoutText()" in error_text, (
+        "Die Server-Meldung zu publish_timeout muss unverändert angezeigt werden; "
+        "nur wenn sie fehlt, greift der ehrliche Fallback-Text."
     )

@@ -34,6 +34,15 @@ import {
   filterFileChanges,
   statusOptions,
 } from "./publish-filters.js";
+import {
+  PUBLISH_BUSY_HINT_TEXT,
+  publishBusyButtonLabel,
+  publishBusyStatusText,
+  publishDryRunUploadHint,
+  publishElapsedText,
+  publishTimeoutText,
+  publishUploadCount,
+} from "./publish-progress.js";
 
 const API_ROOT = "/api/frickeldave_store";
 const MAX_IMAGES = 10;
@@ -43,6 +52,10 @@ const TOAST_TIMEOUT_MS = 6000;
 const REQUEST_TIMEOUT_MS = 30000;
 // Der Katalogimport lädt Produkte und Bilder von der Website und darf länger laufen.
 const IMPORT_TIMEOUT_MS = 180000;
+// Der echte Publish kann über 200 Dateien hochladen und lief bisher in das
+// 180-s-Limit. Der Server bricht selbst nach 540 s ab (publish_timeout/504);
+// das Client-Limit liegt darüber, damit die ehrliche Server-Meldung ankommt.
+const PUBLISH_TIMEOUT_MS = 600000;
 
 // Kamera-Aufnahme im Panel: Android-WebView-Hosts ignorieren den `capture`-Hinweis
 // am Datei-Input, deshalb wird das Foto über getUserMedia im Panel aufgenommen.
@@ -443,6 +456,8 @@ export class FrickeldaveStorePanel extends LitElement {
     this._controllers = new Set();
     this._searchTimer = undefined;
     this._toastTimer = undefined;
+    this._publishTimer = undefined;
+    this._publishStartedAt = 0;
     this._focusReturn = null;
     this._accessUserId = null;
     this._productsRequestId = 0;
@@ -554,6 +569,7 @@ export class FrickeldaveStorePanel extends LitElement {
     clearTimeout(this._searchTimer);
     clearTimeout(this._toastTimer);
     clearTimeout(this._editorShakeTimer);
+    this._stopPublishTimer();
     for (const controller of this._controllers) {
       controller.abort();
     }
@@ -967,6 +983,7 @@ export class FrickeldaveStorePanel extends LitElement {
       controller.abort();
     }
     this._controllers.clear();
+    this._stopPublishTimer();
     this._accessState = "idle";
     this._accessError = "";
     this._me = null;
@@ -5286,6 +5303,32 @@ export class FrickeldaveStorePanel extends LitElement {
   /* Veröffentlichen (konfigurierte Ziele mit Dry-Run)                     */
   /* --------------------------------------------------------------------- */
 
+  /**
+   * Startet die Anzeige der vergangenen Zeit während des echten Publishs.
+   * Es gibt keinen Server-Fortschritt: der Timer schreibt ausschließlich die
+   * seit dem Klick vergangene Zeit fort und stoppt sich selbst, sobald der
+   * Dialog geschlossen, zurückgesetzt oder das Panel getrennt wurde.
+   */
+  _startPublishTimer() {
+    this._stopPublishTimer();
+    this._publishStartedAt = Date.now();
+    this._publishTimer = setInterval(() => {
+      const dialog = this._publishDialog;
+      if (!this.isConnected || !dialog || !dialog.busy || !dialog.uploading) {
+        this._stopPublishTimer();
+        return;
+      }
+      this._publishDialog = { ...dialog, elapsedMs: Date.now() - this._publishStartedAt };
+    }, 1000);
+  }
+
+  _stopPublishTimer() {
+    if (this._publishTimer !== undefined) {
+      clearInterval(this._publishTimer);
+      this._publishTimer = undefined;
+    }
+  }
+
   _publishTargetLabel(branch) {
     const target = publishTargets(this._featureInfo("publish")).find(
       (entry) => entry.branch === branch,
@@ -5310,6 +5353,9 @@ export class FrickeldaveStorePanel extends LitElement {
       target,
       phase: "checking",
       busy: true,
+      uploading: false,
+      elapsedMs: 0,
+      uploadCount: 0,
       error: "",
       result: null,
       message: "",
@@ -5325,6 +5371,7 @@ export class FrickeldaveStorePanel extends LitElement {
     if (this._publishDialog?.busy) {
       return;
     }
+    this._stopPublishTimer();
     this._publishDialog = null;
     this._restoreFocus();
   }
@@ -5370,21 +5417,32 @@ export class FrickeldaveStorePanel extends LitElement {
     if (featureText) {
       return featureText;
     }
-    const text = this._errorText(error);
     if (error instanceof ApiError) {
+      if (error.code === "publish_timeout") {
+        // Der Server sagt ehrlich, dass ein Commit bereits erfolgt sein kann:
+        // seine Meldung unverändert anzeigen, ohne generische Zusätze wie
+        // „Bitte erneut versuchen“.
+        return error.message || publishTimeoutText();
+      }
+      const text = this._errorText(error);
       if (error.code === "publish_token_missing" || error.code === "publish_not_configured") {
         return `${text} Hinterlege das Token in den Einstellungen der Erweiterung „Frickeldave Store Sync“ unter Geräte & Dienste.`;
       }
       if (error.code === "internal_error") {
         return `${text} Details stehen im Home-Assistant-Protokoll (Filter: frickeldave_store).`;
       }
+      return text;
     }
-    return text;
+    return this._errorText(error);
   }
 
   _publishStatusText(dialog) {
     if (dialog.busy) {
-      return "Anfrage läuft …";
+      // Einmalige Ansage beim Start des Uploads; die sekündlich fortgeschriebene
+      // Zeit ist aria-hidden und wird nicht vorgelesen.
+      return dialog.uploading
+        ? `${publishBusyStatusText(dialog.uploadCount)} ${PUBLISH_BUSY_HINT_TEXT}`
+        : "Anfrage läuft …";
     }
     if (dialog.phase === "done") {
       return "Veröffentlichung abgeschlossen.";
@@ -5428,8 +5486,13 @@ export class FrickeldaveStorePanel extends LitElement {
       this._publishDialog = {
         ...dialog,
         busy: true,
+        uploading: true,
+        elapsedMs: 0,
+        // Vorschau aus dem Dry-Run: added + changed der Datei-Zählungen.
+        uploadCount: publishUploadCount(dialog.result?.counts),
         error: dialog.emptyCatalog || dialog.removalsBlocked ? dialog.error : "",
       };
+      this._startPublishTimer();
     }
     const message = dialog.message.trim();
     try {
@@ -5442,8 +5505,11 @@ export class FrickeldaveStorePanel extends LitElement {
           ...(confirmRemovals ? { confirm_removals: true } : {}),
           ...(message ? { message } : {}),
         },
-        timeoutMs: IMPORT_TIMEOUT_MS,
+        // Der Dry-Run vergleicht nur und bleibt beim bisherigen Limit; der
+        // echte Publish lädt viele Bilder hoch und bekommt ein eigenes Limit.
+        timeoutMs: dryRun ? IMPORT_TIMEOUT_MS : PUBLISH_TIMEOUT_MS,
       });
+      this._stopPublishTimer();
       if (!this._publishDialog) {
         return;
       }
@@ -5453,6 +5519,8 @@ export class FrickeldaveStorePanel extends LitElement {
           ...this._publishDialog,
           phase: "dry-run",
           busy: false,
+          uploading: false,
+          elapsedMs: 0,
           error: "",
           result,
           emptyCatalog: false,
@@ -5465,6 +5533,8 @@ export class FrickeldaveStorePanel extends LitElement {
           ...this._publishDialog,
           phase: "done",
           busy: false,
+          uploading: false,
+          elapsedMs: 0,
           error: "",
           result,
           emptyCatalog: false,
@@ -5475,6 +5545,7 @@ export class FrickeldaveStorePanel extends LitElement {
         this._showToast(this._publishToastMessage(result));
       }
     } catch (error) {
+      this._stopPublishTimer();
       if (isAbortError(error)) {
         return;
       }
@@ -5487,11 +5558,17 @@ export class FrickeldaveStorePanel extends LitElement {
       const code = error instanceof ApiError ? error.code : "";
       const emptyCatalog = !dryRun && code === "publish_empty_catalog";
       const removalsBlocked = !dryRun && code === "publish_removals_blocked";
+      // Clientseitiger Timeout während des echten Publishs: kein generisches
+      // „Bitte erneut versuchen“ – der Server kann noch arbeiten und ein Commit
+      // kann bereits erfolgt sein.
+      const clientTimeout = !dryRun && error instanceof ApiError && code === "timeout";
       this._publishDialog = {
         ...this._publishDialog,
         phase: dryRun ? "error" : "dry-run",
         busy: false,
-        error: this._publishErrorText(error),
+        uploading: false,
+        elapsedMs: 0,
+        error: clientTimeout ? publishTimeoutText() : this._publishErrorText(error),
         emptyCatalog,
         removalsBlocked,
         // Zustimmung gilt nie fort: nach einem Fehler und nach jedem Abbruch
@@ -5653,6 +5730,12 @@ export class FrickeldaveStorePanel extends LitElement {
               </div>`
             : ""}
 
+          ${dryRun && result && !dialog.uploading
+            ? html`<div class="fd-banner fd-banner--warning" role="note">
+                <p>${publishDryRunUploadHint(publishUploadCount(result.counts))}</p>
+              </div>`
+            : ""}
+
           ${removalsBlocked
             ? html`
                 <section class="fd-publish-confirm" aria-labelledby="fd-publish-removals-title">
@@ -5685,6 +5768,21 @@ export class FrickeldaveStorePanel extends LitElement {
                 <p class="fd-muted" role="status">
                   <span class="fd-spinner" aria-hidden="true"></span> Repository wird verglichen …
                 </p>
+              `
+            : ""}
+
+          ${dialog.busy && dialog.uploading
+            ? html`
+                <div class="fd-state fd-state--inline fd-publish-progress">
+                  <span class="fd-spinner" aria-hidden="true"></span>
+                  <div class="fd-publish-progress-text">
+                    <p>${publishBusyStatusText(dialog.uploadCount)}</p>
+                    <p class="fd-muted fd-small" aria-hidden="true">
+                      ${publishElapsedText(dialog.elapsedMs)}
+                    </p>
+                    <p class="fd-hint">${PUBLISH_BUSY_HINT_TEXT}</p>
+                  </div>
+                </div>
               `
             : ""}
 
@@ -5847,7 +5945,11 @@ export class FrickeldaveStorePanel extends LitElement {
                     ?disabled=${!dialog.allowEmpty || dialog.busy}
                     aria-busy=${dialog.busy ? "true" : "false"}
                   >
-                    ${dialog.busy ? "Veröffentlichen …" : "Trotzdem veröffentlichen"}
+                    ${dialog.busy
+                      ? dialog.uploading
+                        ? publishBusyButtonLabel(dialog.elapsedMs)
+                        : "Veröffentlichen …"
+                      : "Trotzdem veröffentlichen"}
                   </button>
                 `
               : html`
@@ -5867,7 +5969,11 @@ export class FrickeldaveStorePanel extends LitElement {
                     ?disabled=${!dryRun || dialog.busy || (removalsBlocked && !dialog.confirmRemovals)}
                     aria-busy=${dialog.busy ? "true" : "false"}
                   >
-                    ${dialog.busy ? "Veröffentlichen …" : "Jetzt veröffentlichen"}
+                    ${dialog.busy
+                      ? dialog.uploading
+                        ? publishBusyButtonLabel(dialog.elapsedMs)
+                        : "Veröffentlichen …"
+                      : "Jetzt veröffentlichen"}
                   </button>
                 `}
         </div>
@@ -6695,6 +6801,25 @@ export class FrickeldaveStorePanel extends LitElement {
     .fd-state--inline {
       border: 1px dashed var(--fd-divider);
       border-radius: var(--fd-radius-lg);
+    }
+
+    /* Fortschritts-Anzeige des echten Publishs: Spinner links, Texte rechts. */
+    .fd-publish-progress {
+      flex-direction: row;
+      align-items: center;
+      text-align: left;
+      gap: var(--fd-space-3);
+      padding: var(--fd-space-4);
+    }
+
+    .fd-publish-progress-text {
+      display: flex;
+      flex-direction: column;
+      gap: var(--fd-space-1);
+    }
+
+    .fd-publish-progress-text p {
+      margin: 0;
     }
 
     .fd-spinner {
